@@ -6,7 +6,7 @@
  *
  * @example
  * ```ts
- * import { createWarmPool, getPool, getWarmPool, WarmPool } from 'cf-container-warm-pool';
+ * import { createWarmPool, getWarmPool, WarmPool } from 'cf-container-warm-pool';
  * import { Container } from '@cloudflare/containers';
  *
  * export class MyContainer extends Container<Env> {
@@ -31,7 +31,7 @@
  *     }
  *
  *     // Every other request — lightweight, no config overhead
- *     const pool = getPool(env.WARM_POOL, env.CONTAINER);
+ *     const pool = getWarmPool(env.WARM_POOL, env.CONTAINER);
  *     const container = await pool.getContainer('session-123');
  *     return container.fetch(request);
  *   }
@@ -41,12 +41,12 @@
 
 // Core pool management
 export { WarmPool } from './pool.js';
-export { createWarmPool, getPool, getWarmPool } from './client.js';
+export { createWarmPool, getWarmPool } from './client.js';
 
 // Types
 export type {
   WarmPoolClient,
-  GetPoolOptions,
+  GetWarmPoolOptions,
 } from './client.js';
 
 export type {

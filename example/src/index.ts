@@ -1,6 +1,6 @@
 // @ts-ignore - @cloudflare/containers has broken type exports, but wrangler handles it correctly
 import { Container } from "@cloudflare/containers";
-import { createWarmPool, getPool, getWarmPool, WarmPool } from "cf-container-warm-pool";
+import { createWarmPool, getWarmPool, WarmPool } from "cf-container-warm-pool";
 
 // Environment bindings
 export interface Env {
@@ -62,7 +62,7 @@ export default {
     }
 
     // Lightweight client — no config overhead on every request
-    const pool = getPool(env.WARM_POOL, env.CONTAINER, {
+    const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
       idCache: env.CONTAINER_ID_CACHE,
     });
 

@@ -18,7 +18,7 @@ npm install cf-container-warm-pool @cloudflare/containers
 
 ```ts
 import { Container } from '@cloudflare/containers';
-import { createWarmPool, getPool, getWarmPool, WarmPool } from 'cf-container-warm-pool';
+import { createWarmPool, getWarmPool, WarmPool } from 'cf-container-warm-pool';
 
 // Define your container with optional (but recommended) onStop handler
 export class MyContainer extends Container<Env> {
@@ -49,7 +49,7 @@ export default {
     }
 
     // Lightweight client — no config overhead on every request
-    const pool = getPool(env.WARM_POOL, env.CONTAINER);
+    const pool = getWarmPool(env.WARM_POOL, env.CONTAINER);
 
     // Get a container by ID (1:1 mapping, sticky sessions)
     const sessionId = request.headers.get('x-session-id') || 'default';
@@ -146,12 +146,12 @@ await createWarmPool(env.WARM_POOL, env.CONTAINER, {
 
 **Important:** Your container's `sleepAfter` must be longer than `refreshInterval`. The pool renews the activity timeout on warm containers each refresh cycle to keep them alive. If `sleepAfter` is shorter than `refreshInterval`, containers may stop before the next refresh.
 
-### `getPool(poolNamespace, containerNamespace, options?)`
+### `getWarmPool(poolNamespace, containerNamespace, options?)`
 
 Get a lightweight pool client for use on every request. This does **not** send configuration — call `createWarmPool()` once first to configure and start the pool.
 
 ```ts
-const pool = getPool(env.WARM_POOL, env.CONTAINER, {
+const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
   idCache: env.CONTAINER_ID_CACHE,
 });
 
@@ -185,7 +185,7 @@ export interface Env {
   CONTAINER_ID_CACHE: KVNamespace;
 }
 
-const pool = getPool(env.WARM_POOL, env.CONTAINER, {
+const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
   idCache: env.CONTAINER_ID_CACHE,
 });
 ```
@@ -204,7 +204,7 @@ const pool = getPool(env.WARM_POOL, env.CONTAINER, {
 
 ### `getWarmPool(poolNamespace, poolName?)`
 
-Get the WarmPool Durable Object stub. Use this in your container's `onStop()` to call `reportStopped()`.
+Without a container namespace, returns the raw Durable Object stub. Use this in your container's `onStop()` to call `reportStopped()`.
 
 ```ts
 const pool = getWarmPool(this.env.WARM_POOL);
@@ -281,7 +281,7 @@ This library also works with the [Sandbox SDK](https://github.com/cloudflare/san
 
 ```ts
 import { Sandbox } from '@cloudflare/sandbox';
-import { createWarmPool, getPool, getWarmPool, WarmPool } from 'cf-container-warm-pool';
+import { createWarmPool, getWarmPool, WarmPool } from 'cf-container-warm-pool';
 
 // Extend Sandbox with optional (but recommended) onStop handler
 export class MySandbox extends Sandbox<Env> {
@@ -313,7 +313,7 @@ export default {
     }
 
     // Lightweight client — no config overhead on every request
-    const pool = getPool(env.WARM_POOL, env.SANDBOX, {
+    const pool = getWarmPool(env.WARM_POOL, env.SANDBOX, {
       idCache: env.CONTAINER_ID_CACHE,
     });
 
