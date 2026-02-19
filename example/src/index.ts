@@ -59,6 +59,13 @@ export default {
       idCache: env.CONTAINER_ID_CACHE,
     });
 
+    // Route: POST /start-pool - Configure the pool and start the warming loop.
+    // Call once after deploy (or whenever config changes) rather than on every request.
+    if (url.pathname === "/start-pool" && request.method === "POST") {
+      await pool.start();
+      return new Response("Pool started", { status: 200 });
+    }
+
     // Route: GET /stats - Show pool statistics
     if (url.pathname === "/stats") {
       const stats = await pool.stats();

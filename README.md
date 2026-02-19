@@ -38,9 +38,16 @@ export { WarmPool };
 // Use in your Worker
 export default {
   async fetch(request: Request, env: Env) {
+    const url = new URL(request.url);
     const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
       warmTarget: 3,
     });
+
+    // POST /start-pool — call once after deploy to configure and start warming
+    if (url.pathname === '/start-pool' && request.method === 'POST') {
+      await pool.start();
+      return new Response('Pool started');
+    }
 
     // Get a container by ID (1:1 mapping, sticky sessions)
     const sessionId = request.headers.get('x-session-id') || 'default';
@@ -186,6 +193,16 @@ const pool = getWarmPool(this.env.WARM_POOL, 'my-custom-pool');
 await pool.reportStopped(this.ctx.id.toString());
 ```
 
+### `pool.start()`
+
+Configure the pool and start the background warming loop. Call this once after deploy (e.g. via a `POST /start-pool` endpoint) rather than on every request.
+
+```ts
+await pool.start();
+```
+
+The pool's Durable Object alarm will begin pre-warming containers to `warmTarget`. If the pool was already started, this is a no-op aside from updating config.
+
 ### `pool.getContainer(id)`
 
 Get a container by ID.
@@ -269,10 +286,17 @@ export interface Env {
 
 export default {
   async fetch(request: Request, env: Env) {
+    const url = new URL(request.url);
     const pool = createWarmPool(env.WARM_POOL, env.SANDBOX, {
       warmTarget: 3,
       idCache: env.CONTAINER_ID_CACHE,
     });
+
+    // POST /start-pool — call once after deploy to configure and start warming
+    if (url.pathname === '/start-pool' && request.method === 'POST') {
+      await pool.start();
+      return new Response('Pool started');
+    }
 
     // Get a pre-warmed sandbox by session ID
     const sessionId = request.headers.get('x-session-id') || 'default';

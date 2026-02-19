@@ -23,20 +23,33 @@ interface ContainerWithState {
  * const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
  *   warmTarget: 3,
  * });
- * 
- * // Get a container by ID (will use warm container or start new one)
+ *
+ * // Call once to configure the pool and start the warming loop
+ * await pool.start();
+ *
+ * // Then get containers by ID (will use warm container or start new one)
  * const container = await pool.getContainer('session-123');
  * return container.fetch(request);
  * ```
  */
 export interface WarmPoolClient {
   /**
+   * Start the pool — sends configuration to the Durable Object and kicks off the
+   * background alarm loop that pre-warms containers.
+   *
+   * Call this once (e.g. via a `/start-pool` endpoint or after deploy) rather than
+   * on every request. Subsequent calls are idempotent but each one writes config
+   * to DO storage, so avoid calling on hot paths.
+   */
+  start(): Promise<void>;
+
+  /**
    * Get a container by ID from the warm pool
-   * 
+   *
    * If this ID already has an assigned container, returns the same container.
    * If not, assigns a warm container from the pool.
    * If no warm containers available, starts a new one.
-   * 
+   *
    * @param id - Unique identifier for this container session
    * @returns A container stub ready to use
    */
@@ -71,7 +84,13 @@ export interface WarmPoolClient {
  *     const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
  *       warmTarget: 3,
  *     });
- * 
+ *
+ *     // POST /start-pool — call once (or after deploy) to configure and start warming
+ *     if (url.pathname === '/start-pool' && request.method === 'POST') {
+ *       await pool.start();
+ *       return new Response('Pool started');
+ *     }
+ *
  *     // Get container by session ID
  *     const sessionId = request.headers.get('x-session-id') || 'default';
  *     const container = await pool.getContainer(sessionId);
@@ -117,19 +136,16 @@ export function createWarmPool(
   };
 
   return {
+    async start(): Promise<void> {
+      await poolStub.configure(poolConfig);
+    },
+
     async getContainer(id: string): Promise<DurableObjectStub> {
       const cachedContainer = await resolveFromCache(id);
       if (cachedContainer) {
         return cachedContainer;
       }
 
-      // Send config first to ensure it's always up-to-date (handles redeployments)
-      try {
-        await poolStub.configure(poolConfig);
-      } catch (_error) {
-        // Keep backward-compatible behavior: continue even if config RPC fails.
-      }
-      
       const containerUUID = await poolStub.getContainer(id);
       if (kvStore) {
         await kvStore.put(getCacheKey(id), containerUUID);
@@ -140,15 +156,6 @@ export function createWarmPool(
     },
 
     async stats(): Promise<PoolStats> {
-      // Stats should remain readable even if config RPCs fail during
-      // version/config mismatches.
-      try {
-        await poolStub.configure(poolConfig);
-      } catch (_error) {
-        // Keep backwards-compatible behavior: prefer returning stats even if
-        // configuration couldn't be applied.
-      }
-
       const doClient = poolStub as unknown as {
         getStats: () => Promise<PoolStats>;
         stats?: () => Promise<PoolStats>;
@@ -165,13 +172,6 @@ export function createWarmPool(
     },
 
     async shutdownPrewarmed(): Promise<void> {
-      // Send config first to ensure it's always up-to-date (handles redeployments)
-      try {
-        await poolStub.configure(poolConfig);
-      } catch (_error) {
-        // Keep backward-compatible behavior: continue even if config RPC fails.
-      }
-      
       await poolStub.shutdownPrewarmed();
     },
   };
