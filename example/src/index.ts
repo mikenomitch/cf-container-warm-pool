@@ -51,11 +51,18 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    // Create the warm pool client with configuration
-    const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
-      // Target number of warm (unassigned) containers to maintain
-      warmTarget: 3,
-      // KV cache for fast container lookup by session/container ID
+    // Route: POST /start-pool - Configure the pool and start the warming loop.
+    // Call once after deploy (or whenever config changes) rather than on every request.
+    if (url.pathname === "/start-pool" && request.method === "POST") {
+      await createWarmPool(env.WARM_POOL, env.CONTAINER, {
+        warmTarget: 3,
+        idCache: env.CONTAINER_ID_CACHE,
+      });
+      return new Response("Pool started", { status: 200 });
+    }
+
+    // Lightweight client — no config overhead on every request
+    const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
       idCache: env.CONTAINER_ID_CACHE,
     });
 
@@ -93,8 +100,8 @@ export default {
     }
 
     // Unknown route - return 404 instead of accidentally creating/keeping containers alive
-    return new Response("Not Found. Use /instance/:id to access a container, or /stats to view pool stats.", { 
-      status: 404 
+    return new Response("Not Found. Use /instance/:id to access a container, or /stats to view pool stats.", {
+      status: 404
     });
   },
 };

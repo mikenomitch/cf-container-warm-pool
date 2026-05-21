@@ -38,9 +38,18 @@ export { WarmPool };
 // Use in your Worker
 export default {
   async fetch(request: Request, env: Env) {
-    const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
-      warmTarget: 3,
-    });
+    const url = new URL(request.url);
+
+    // POST /start-pool — call once after deploy to configure and start warming
+    if (url.pathname === '/start-pool' && request.method === 'POST') {
+      await createWarmPool(env.WARM_POOL, env.CONTAINER, {
+        warmTarget: 3,
+      });
+      return new Response('Pool started');
+    }
+
+    // Lightweight client — no config overhead on every request
+    const pool = getWarmPool(env.WARM_POOL, env.CONTAINER);
 
     // Get a container by ID (1:1 mapping, sticky sessions)
     const sessionId = request.headers.get('x-session-id') || 'default';
@@ -117,9 +126,14 @@ Configure your `wrangler.jsonc`:
 
 ### `createWarmPool(poolNamespace, containerNamespace, config?)`
 
-Creates a warm pool client.
+Configure the pool and start the background warming loop. Call this once — for example in a `POST /start-pool` endpoint — rather than on every request.
 
-**Recommended:** pass `idCache` for production to avoid an extra warm-pool DO hop on repeat requests.
+```ts
+await createWarmPool(env.WARM_POOL, env.CONTAINER, {
+  warmTarget: 3,
+  idCache: env.CONTAINER_ID_CACHE,
+});
+```
 
 **Config options:**
 
@@ -131,6 +145,26 @@ Creates a warm pool client.
 | `idCache` | KVNamespace | undefined | Optional KV namespace for cached `sessionId -> containerId` lookups. If provided, `getContainer()` checks KV first and falls back to the DO on cache miss or invalid mapping. |
 
 **Important:** Your container's `sleepAfter` must be longer than `refreshInterval`. The pool renews the activity timeout on warm containers each refresh cycle to keep them alive. If `sleepAfter` is shorter than `refreshInterval`, containers may stop before the next refresh.
+
+### `getWarmPool(poolNamespace, containerNamespace, options?)`
+
+Get a lightweight pool client for use on every request. This does **not** send configuration — call `createWarmPool()` once first to configure and start the pool.
+
+```ts
+const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
+  idCache: env.CONTAINER_ID_CACHE,
+});
+
+const container = await pool.getContainer(sessionId);
+return container.fetch(request);
+```
+
+**Options:**
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `poolName` | string | 'global-pool' | Must match the `poolName` passed to `createWarmPool()` |
+| `idCache` | KVNamespace | undefined | Optional KV namespace for cached lookups |
 
 #### `idCache` (recommended)
 
@@ -151,10 +185,8 @@ export interface Env {
   CONTAINER_ID_CACHE: KVNamespace;
 }
 
-const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
-  poolName: "global-pool",
+const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
   idCache: env.CONTAINER_ID_CACHE,
-  warmTarget: 3,
 });
 ```
 
@@ -172,7 +204,7 @@ const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
 
 ### `getWarmPool(poolNamespace, poolName?)`
 
-Get the WarmPool Durable Object stub. Use this in your container's `onStop()` to call `reportStopped()`.
+Without a container namespace, returns the raw Durable Object stub. Use this in your container's `onStop()` to call `reportStopped()`.
 
 ```ts
 const pool = getWarmPool(this.env.WARM_POOL);
@@ -269,8 +301,19 @@ export interface Env {
 
 export default {
   async fetch(request: Request, env: Env) {
-    const pool = createWarmPool(env.WARM_POOL, env.SANDBOX, {
-      warmTarget: 3,
+    const url = new URL(request.url);
+
+    // POST /start-pool — call once after deploy to configure and start warming
+    if (url.pathname === '/start-pool' && request.method === 'POST') {
+      await createWarmPool(env.WARM_POOL, env.SANDBOX, {
+        warmTarget: 3,
+        idCache: env.CONTAINER_ID_CACHE,
+      });
+      return new Response('Pool started');
+    }
+
+    // Lightweight client — no config overhead on every request
+    const pool = getWarmPool(env.WARM_POOL, env.SANDBOX, {
       idCache: env.CONTAINER_ID_CACHE,
     });
 

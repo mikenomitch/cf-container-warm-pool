@@ -27,10 +27,10 @@ npm run dev
 
 ## Endpoints
 
-- `GET /` - Proxies request to a container from the warm pool
-- `GET /stats` - Shows pool statistics (warm, acquired, warming counts)
-- `POST /warmup` - Manually triggers container warmup
-- `POST /shutdown` - Stops all containers in the pool
+- `POST /start-pool` - Configure the pool and start the warming loop (call once after deploy)
+- `GET /stats` - Shows pool statistics (warm, assigned, total counts)
+- `POST /shutdown-prewarmed` - Stops all unassigned pre-warmed containers
+- `GET /instance/:id/*` - Routes request to a container by session ID
 
 ## Deploy
 
@@ -44,10 +44,10 @@ npm run deploy
    - `MyContainer` - Your container (extends `@cloudflare/containers`)
    - `WarmPool` - Manages the pool of pre-warmed containers
 
-2. On first request, the pool warms up `minContainers` containers
+2. Call `POST /start-pool` once to configure the pool and start the warming loop
 
-3. When you call `pool.acquire()`, it returns an already-warm container immediately
+3. The pool pre-warms `warmTarget` containers so they're ready before requests arrive
 
-4. After `release()`, the container returns to the warm pool for reuse
+4. `pool.getContainer(id)` returns a 1:1 mapped container for each session ID — using a warm container if available, or starting a new one
 
 5. A background alarm periodically health-checks containers and replenishes the pool

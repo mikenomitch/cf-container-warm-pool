@@ -13,18 +13,37 @@ interface ContainerWithState {
   getState(): Promise<ContainerState>;
 }
 
+type ContainerNamespace = {
+  idFromName(name: string): DurableObjectId;
+  get(id: DurableObjectId): DurableObjectStub;
+};
+
 /**
- * Client for interacting with a WarmPool Durable Object
- * 
- * Use this in your Worker to get containers from the pool.
- * 
+ * Options for `getWarmPool()` when used with a container namespace.
+ */
+export interface GetWarmPoolOptions {
+  /**
+   * Name of the pool instance.
+   * Must match the `poolName` passed to `createWarmPool()`.
+   * @default 'global-pool'
+   */
+  poolName?: string;
+
+  /**
+   * Optional KV namespace for cached `sessionId -> containerId` lookups.
+   */
+  idCache?: KVNamespace;
+}
+
+/**
+ * Client for interacting with a WarmPool Durable Object.
+ *
  * @example
  * ```ts
- * const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
- *   warmTarget: 3,
+ * const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
+ *   idCache: env.CONTAINER_ID_CACHE,
  * });
- * 
- * // Get a container by ID (will use warm container or start new one)
+ *
  * const container = await pool.getContainer('session-123');
  * return container.fetch(request);
  * ```
@@ -32,11 +51,11 @@ interface ContainerWithState {
 export interface WarmPoolClient {
   /**
    * Get a container by ID from the warm pool
-   * 
+   *
    * If this ID already has an assigned container, returns the same container.
    * If not, assigns a warm container from the pool.
    * If no warm containers available, starts a new one.
-   * 
+   *
    * @param id - Unique identifier for this container session
    * @returns A container stub ready to use
    */
@@ -54,44 +73,98 @@ export interface WarmPoolClient {
 }
 
 /**
- * Create a WarmPool client for managing pre-warmed containers
- * 
+ * Create and configure a warm pool.
+ *
+ * Sends configuration to the Durable Object and kicks off the background
+ * alarm loop that pre-warms containers.  Call this once — for example in a
+ * `POST /start-pool` endpoint — rather than on every request.
+ *
  * @param poolNamespace - The WarmPool Durable Object namespace binding
  * @param containerNamespace - The Container Durable Object namespace binding
- * @param config - Pool configuration options. `idCache` is recommended for production
- *                 to avoid extra warm-pool DO lookup hops on repeat IDs.
- *                 (including optional `idCache` for lookup cache)
- * @returns A WarmPoolClient for acquiring and managing containers
- * 
+ * @param config - Pool configuration options
+ *
  * @example
  * ```ts
- * // In your Worker
- * export default {
- *   async fetch(request: Request, env: Env) {
- *     const pool = createWarmPool(env.WARM_POOL, env.CONTAINER, {
- *       warmTarget: 3,
- *     });
- * 
- *     // Get container by session ID
- *     const sessionId = request.headers.get('x-session-id') || 'default';
- *     const container = await pool.getContainer(sessionId);
- *     return container.fetch(request);
- *   }
- * };
+ * // POST /start-pool — call once after deploy
+ * if (url.pathname === '/start-pool' && request.method === 'POST') {
+ *   await createWarmPool(env.WARM_POOL, env.CONTAINER, {
+ *     warmTarget: 3,
+ *   });
+ *   return new Response('Pool started');
+ * }
  * ```
  */
-export function createWarmPool(
+export async function createWarmPool(
   poolNamespace: DurableObjectNamespace<WarmPool>,
-  containerNamespace: { idFromName(name: string): DurableObjectId; get(id: DurableObjectId): DurableObjectStub },
+  containerNamespace: ContainerNamespace,
   config?: WarmPoolConfig
-): WarmPoolClient {
+): Promise<void> {
   const poolName = config?.poolName ?? 'global-pool';
   const poolId = poolNamespace.idFromName(poolName);
   const poolStub = poolNamespace.get(poolId);
-  const getCacheKey = (id: string) => `${poolName}:${id}`;
 
-  // Extract pool config (excluding poolName which is client-side only)
-  const { poolName: _, idCache: kvStore, ...poolConfig } = config ?? {};
+  const { poolName: _, idCache: _kv, ...poolConfig } = config ?? {};
+  await poolStub.configure(poolConfig);
+}
+
+/**
+ * Get a pool client or raw DO stub.
+ *
+ * **With `containerNamespace`** — returns a `WarmPoolClient` for use on
+ * every request.  This does NOT send configuration; call `createWarmPool()`
+ * once first (e.g. via a `/start-pool` endpoint).
+ *
+ * **Without `containerNamespace`** — returns the raw Durable Object stub
+ * so you can call `reportStopped()` from your container's `onStop()`.
+ *
+ * @example
+ * ```ts
+ * // In your Worker fetch handler (per-request)
+ * const pool = getWarmPool(env.WARM_POOL, env.CONTAINER, {
+ *   idCache: env.CONTAINER_ID_CACHE,
+ * });
+ * const container = await pool.getContainer(sessionId);
+ * return container.fetch(request);
+ * ```
+ *
+ * @example
+ * ```ts
+ * // In your Container's onStop()
+ * const pool = getWarmPool(this.env.WARM_POOL);
+ * await pool.reportStopped(this.ctx.id.toString());
+ * ```
+ */
+export function getWarmPool(
+  poolNamespace: DurableObjectNamespace<WarmPool>,
+  containerNamespace: ContainerNamespace,
+  options?: GetWarmPoolOptions,
+): WarmPoolClient;
+export function getWarmPool(
+  poolNamespace: DurableObjectNamespace<WarmPool>,
+  poolName?: string,
+): DurableObjectStub<WarmPool>;
+export function getWarmPool(
+  poolNamespace: DurableObjectNamespace<WarmPool>,
+  containerNamespaceOrPoolName?: ContainerNamespace | string,
+  options?: GetWarmPoolOptions,
+): WarmPoolClient | DurableObjectStub<WarmPool> {
+  // Raw DO stub overload (for onStop / reportStopped)
+  if (
+    containerNamespaceOrPoolName === undefined ||
+    typeof containerNamespaceOrPoolName === 'string'
+  ) {
+    const poolName = containerNamespaceOrPoolName ?? 'global-pool';
+    const poolId = poolNamespace.idFromName(poolName);
+    return poolNamespace.get(poolId);
+  }
+
+  // WarmPoolClient overload (per-request)
+  const containerNamespace = containerNamespaceOrPoolName;
+  const poolName = options?.poolName ?? 'global-pool';
+  const poolId = poolNamespace.idFromName(poolName);
+  const poolStub = poolNamespace.get(poolId);
+  const kvStore = options?.idCache;
+  const getCacheKey = (id: string) => `${poolName}:${id}`;
 
   const resolveFromCache = async (id: string): Promise<DurableObjectStub | null> => {
     if (!kvStore) return null;
@@ -123,13 +196,6 @@ export function createWarmPool(
         return cachedContainer;
       }
 
-      // Send config first to ensure it's always up-to-date (handles redeployments)
-      try {
-        await poolStub.configure(poolConfig);
-      } catch (_error) {
-        // Keep backward-compatible behavior: continue even if config RPC fails.
-      }
-      
       const containerUUID = await poolStub.getContainer(id);
       if (kvStore) {
         await kvStore.put(getCacheKey(id), containerUUID);
@@ -140,15 +206,6 @@ export function createWarmPool(
     },
 
     async stats(): Promise<PoolStats> {
-      // Stats should remain readable even if config RPCs fail during
-      // version/config mismatches.
-      try {
-        await poolStub.configure(poolConfig);
-      } catch (_error) {
-        // Keep backwards-compatible behavior: prefer returning stats even if
-        // configuration couldn't be applied.
-      }
-
       const doClient = poolStub as unknown as {
         getStats: () => Promise<PoolStats>;
         stats?: () => Promise<PoolStats>;
@@ -165,43 +222,7 @@ export function createWarmPool(
     },
 
     async shutdownPrewarmed(): Promise<void> {
-      // Send config first to ensure it's always up-to-date (handles redeployments)
-      try {
-        await poolStub.configure(poolConfig);
-      } catch (_error) {
-        // Keep backward-compatible behavior: continue even if config RPC fails.
-      }
-      
       await poolStub.shutdownPrewarmed();
     },
   };
-}
-
-/**
- * Get the WarmPool Durable Object stub for RPC calls
- * 
- * Use this to call reportStopped() from your container's onStop() method.
- * 
- * @param poolNamespace - The WarmPool Durable Object namespace binding
- * @param poolName - Name of the pool instance (default: 'global-pool'). Use this if you have multiple container types.
- * @returns The WarmPool Durable Object stub with RPC methods
- * 
- * @example
- * ```ts
- * import { getWarmPool } from 'cf-container-warm-pool';
- * 
- * export class MyContainer extends Container<Env> {
- *   async onStop() {
- *     const pool = getWarmPool(this.env.WARM_POOL);
- *     await pool.reportStopped(this.ctx.id.toString());
- *   }
- * }
- * ```
- */
-export function getWarmPool(
-  poolNamespace: DurableObjectNamespace<WarmPool>,
-  poolName: string = 'global-pool'
-): DurableObjectStub<WarmPool> {
-  const poolId = poolNamespace.idFromName(poolName);
-  return poolNamespace.get(poolId);
 }
